@@ -1,4 +1,6 @@
-import type { FastifyInstance } from "fastify";
+
+import type { FastifyPluginAsync } from "fastify";
+import { pool } from "../db.js";
 
 interface Item {
   id: string;
@@ -6,15 +8,9 @@ interface Item {
   createdAt: string;
 }
 
-const itemsMap = new Map<string, Item>();
-
-// Export helper to reset state between test runs
-export function clearItemsStore() {
-  itemsMap.clear();
-}
-
-export async function itemRoutes(app: FastifyInstance) {
-  app.post(
+export const itemRoutes: FastifyPluginAsync = async (app) => {
+  // POST /items - Insert an item into PostgreSQL
+  app.post<{ Body: { name: string } }>(
     "/items",
     {
       schema: {
@@ -24,36 +20,31 @@ export async function itemRoutes(app: FastifyInstance) {
           properties: {
             name: { type: "string", minLength: 1 },
           },
-          additionalProperties: false,
         },
       },
     },
     async (request, reply) => {
-      const { name } = request.body as { name: string };
-      const id = String(itemsMap.size + 1);
-      const item: Item = {
-        id,
-        name,
-        createdAt: new Date().toISOString(),
-      };
+      const { name } = request.body;
 
-      itemsMap.set(id, item);
-      return reply.code(201).send(item);
+      const result = await pool.query<Item>(
+        `INSERT INTO items (name)
+         VALUES ($1)
+         RETURNING id::text, name, created_at AS "createdAt"`,
+        [name]
+      );
+
+      return reply.status(201).send(result.rows[0]);
     }
   );
 
-  app.get("/items/:id", async (request, reply) => {
-    const { id } = request.params as { id: string };
-    const item = itemsMap.get(id);
+  // GET /items - Retrieve all items from PostgreSQL
+  app.get("/items", async (_request, reply) => {
+    const result = await pool.query<Item>(
+      `SELECT id::text, name, created_at AS "createdAt"
+       FROM items
+       ORDER BY id ASC`
+    );
 
-    if (!item) {
-      return reply.code(404).send({ error: "Item not found" });
-    }
-
-    return item;
+    return reply.status(200).send(result.rows);
   });
-
-  app.get("/items", async () => {
-    return Array.from(itemsMap.values());
-  });
-}
+};
