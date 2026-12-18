@@ -12,7 +12,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 
 const start = async () => {
   try {
-    // Initialize the database and ensure the items table exists.
+    // Initialize the database and ensure both tables exist.
     await initDb();
 
     // Start accepting HTTP requests only after database initialization.

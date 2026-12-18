@@ -1,14 +1,42 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app.js";
-import { clearItemsStore } from "../src/routes/items.js";
+const query = vi.hoisted(() => vi.fn());
+vi.mock("../src/db.js", () => ({ pool: { query } }));
 
 describe("SETU API Integration Tests", () => {
   let app: FastifyInstance;
 
   beforeEach(() => {
-    clearItemsStore(); // Reset state before every single test
+    query.mockReset();
     app = buildApp();
+  });
+
+  afterEach(async () => { await app.close(); });
+
+  it("identifies the region and node", async () => {
+    const response = await app.inject("/health");
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ region: "local-dev", nodeId: "instance-1" });
+  });
+
+  it("reads a user by ID", async () => {
+    const user = { id: 7, name: "Ada" };
+    query.mockResolvedValueOnce({ rows: [user] });
+    const response = await app.inject("/users/7");
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual(user);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("FROM users"), [7]);
+  });
+
+  it("returns 404 for an unknown route", async () => {
+    expect((await app.inject("/unknown")).statusCode).toBe(404);
+  });
+
+  it("does not count scrapes", async () => {
+    await app.inject("/health");
+    await app.inject("/metrics");
+    expect((await app.inject("/metrics")).body).toContain("http_requests_total 1\n");
   });
 
   describe("Health Check Endpoints", () => {
@@ -40,6 +68,9 @@ describe("SETU API Integration Tests", () => {
 
   describe("Items Workload Endpoints", () => {
     it("POST /items should create a new item with valid payload", async () => {
+      query.mockResolvedValueOnce({ rows: [
+        { id: "1", name: "Test Database Record", createdAt: new Date() },
+      ] });
       const response = await app.inject({
         method: "POST",
         url: "/items",
@@ -69,6 +100,8 @@ describe("SETU API Integration Tests", () => {
     });
 
     it("GET /items should list created items", async () => {
+      const rows = [{ id: "1", name: "First Item", createdAt: new Date() }];
+      query.mockResolvedValueOnce({ rows }).mockResolvedValueOnce({ rows });
       await app.inject({
         method: "POST",
         url: "/items",

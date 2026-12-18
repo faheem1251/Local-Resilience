@@ -1,6 +1,11 @@
 import type { FastifyInstance } from "fastify";
 
 export async function healthRoutes(app: FastifyInstance) {
+  app.get("/health", async () => ({
+    region: process.env.REGION_ID || "local-dev",
+    nodeId: process.env.NODE_ID || "instance-1",
+  }));
+
   // Liveness check: Is the process up?
   app.get("/health/live", async () => {
     return { status: "alive", timestamp: new Date().toISOString() };

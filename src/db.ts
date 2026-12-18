@@ -12,6 +12,10 @@ export const pool = new Pool({
 
 export async function initDb(retries = 5, delay = 2000): Promise<void> {
   const queryText = `
+    CREATE TABLE IF NOT EXISTS users (
+      id SERIAL PRIMARY KEY,
+      name VARCHAR(255) NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS items (
       id SERIAL PRIMARY KEY,
       name VARCHAR(255) NOT NULL,
