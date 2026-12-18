@@ -1,4 +1,3 @@
-version: '3.8'
 
 networks:
   setu-net:
@@ -13,7 +12,6 @@ services:
   # ---------------------------------------------------------------------------
   setu-postgres:
     image: postgres:16-alpine
-    container_name: setu-postgres
     networks:
       - setu-net
     environment:
@@ -31,10 +29,8 @@ services:
   # ---------------------------------------------------------------------------
   # Region A Nodes
   # ---------------------------------------------------------------------------
-  setu-regionA-node1:
+  api-a:
     build: .
-    image: setu-backend:v1
-    container_name: setu-regionA-node1
     networks:
       - setu-net
     environment:
@@ -45,27 +41,10 @@ services:
       setu-postgres:
         condition: service_healthy
 
-  setu-regionA-node2:
-    build: .
-    image: setu-backend:v1
-    container_name: setu-regionA-node2
-    networks:
-      - setu-net
-    environment:
-      REGION_ID: region-a
-      NODE_ID: api-a2
-      DB_HOST: setu-postgres
-    depends_on:
-      setu-postgres:
-        condition: service_healthy
-
-  # ---------------------------------------------------------------------------
   # Region B Nodes
   # ---------------------------------------------------------------------------
-  setu-regionB-node1:
+  api-b:
     build: .
-    image: setu-backend:v1
-    container_name: setu-regionB-node1
     networks:
       - setu-net
     environment:
@@ -76,34 +55,23 @@ services:
       setu-postgres:
         condition: service_healthy
 
-  setu-regionB-node2:
-    build: .
-    image: setu-backend:v1
-    container_name: setu-regionB-node2
-    networks:
-      - setu-net
-    environment:
-      REGION_ID: region-b
-      NODE_ID: api-b2
-      DB_HOST: setu-postgres
-    depends_on:
-      setu-postgres:
-        condition: service_healthy
-
-  # ---------------------------------------------------------------------------
   # Nginx Load Balancer
   # ---------------------------------------------------------------------------
   setu-loadbalancer:
     image: nginx:alpine
-    container_name: setu-loadbalancer
     networks:
       - setu-net
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
-      - setu-regionA-node1
-      - setu-regionA-node2
-      - setu-regionB-node1
-      - setu-regionB-node2
+      - api-a
+      - api-b
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    networks: [setu-net]
+    ports: ["127.0.0.1:9090:9090"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro

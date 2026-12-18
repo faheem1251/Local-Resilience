@@ -1,0 +1,7 @@
+global:
+  scrape_interval: 2s
+  scrape_timeout: 1s
+scrape_configs:
+  - job_name: setu
+    static_configs:
+      - targets: ["api-a:3000", "api-b:3000"]
