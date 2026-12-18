@@ -1,68 +1,72 @@
-<div align="center">
+# SETU | Local API resilience demo
 
-# 🌉 SETU Backend Platform
+Two Fastify processes simulate two regions on one Docker host. Nginx distributes
+requests across them. Both use one PostgreSQL server. Prometheus scrapes each API
+directly every two seconds.
 
-**Distributed Multi-Region Microservice Architecture & Load Balancing Engine**
+## Start and test
 
-[![Node.js](https://img.shields.io/badge/Node.js-v24_Alpine-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
-[![Fastify](https://img.shields.io/badge/Fastify-v5.0-000000?style=flat-square&logo=fastify&logoColor=white)](https://fastify.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-v5.0-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16_Alpine-4169E1?style=flat-square&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![Nginx](https://img.shields.io/badge/Nginx-Load_Balancer-009639?style=flat-square&logo=nginx&logoColor=white)](https://nginx.org/)
-[![Docker](https://img.shields.io/badge/Docker-Compose_Orchestration-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
+Use Bash, Docker Compose v2 or newer, Python 3 and curl. Run from the repository root.
 
----
+```bash
+docker build --target builder -t setu-interview-test .
+docker run --rm -v "$PWD/tests:/app/tests:ro" setu-interview-test npm test
+docker compose up -d --build --wait
+docker compose ps
+```
 
-### Key Architectural Highlights
-**Stateless Regional Nodes** • **Automated Health Probes** • **Self-Healing Failover** • **Central PostgreSQL Persistence**
+Expect 9 passing tests and five running services. The builder
+runs `npm ci` and `npm run build`. Open `tests/app.test.ts` for Fastify injection
+with mocked SQL. The following checks in `demo.py` use the live stack.
 
-</div>
+## 1. Stop a region
 
----
+```bash
+for i in 1 2 3 4; do curl -fsS http://127.0.0.1:8080/health; echo; done
+python3 demo.py failure
+```
 
-## 🏛️ System Topology
+Open `docker-compose.yml`, `src/routes/health.ts`, then `nginx.conf`.
+Look for both region-a/api-a1 and region-b/api-b1. The test stops api-a,
+expects four consecutive B responses through the same URL, then starts A in
+a finally block and checks both again. Nginx retries a failed GET on the other
+server and temporarily skips the failed peer. The first request may take
+an extra 500 ms. Nginx resolves names at startup. If you replace containers
+and their IPs change, run `docker compose restart setu-loadbalancer`.
 
-SETU routes public traffic through an Nginx load balancer across isolated regional Fastify nodes connected to a shared PostgreSQL storage layer on a dedicated Docker bridge network (`setu-net`).
+## 2. Prove a backup restores
 
-```text
-                                CLIENT / CURL
-                            http://localhost:8080
-                                      │
-                                      ▼
-                        ┌───────────────────────────┐
-                        │   NGINX LOAD BALANCER     │
-                        │   (Round-Robin Traffic)   │
-                        └─────────────┬─────────────┘
-                                      │
-          ┌───────────────────────────┴───────────────────────────┐
-          ▼                                                       ▼
-  [ Region A Subnet ]                                     [ Region B Subnet ]
-┌───────────────────┐                                   ┌───────────────────┐
-│  api-a1 (Node 1)  │                                   │  api-b1 (Node 1)  │
-└─────────┬─────────┘                                   └─────────┬─────────┘
-┌─────────┴─────────┐                                   ┌─────────┴─────────┐
-│  api-a2 (Node 2)  │                                   │  api-b2 (Node 2)  │
-└─────────┬─────────┘                                   └─────────┬─────────┘
-          │                                                       │
-          └───────────────────────────┬───────────────────────────┘
-                                      │ Connection Pool (`pg`)
-                                      ▼
-                        ┌───────────────────────────┐
-                        │    POSTGRESQL DATABASE    │
-                        │ (setu-postgres Volume DB) │
-                        └───────────────────────────┘
+```bash
+python3 demo.py recovery
+```
 
+Open `src/db.ts`, `src/routes/users.ts`, then `recovery()` in `demo.py`.
+Each manual run adds Ada Setu via POST /users and reads GET /users/{id}.
+It runs pg_dump against setu_db, creates a unique database on the same server,
+runs pg_restore there and checks SELECT by ID. Expect e.g. `1|Ada Setu`.
+Only the disposable database and temporary dump are removed. The source record
+and volumes stay. The existing /items endpoints keep their separate items table.
 
+## 3. Show traffic
 
+Open [Prometheus](http://127.0.0.1:9090/query), execute
+`http_requests_total{job="setu"}` in Table view, then run and refresh.
 
-Designed for horizontal scalability and zero-downtime fault tolerance across multi-container clusters.
+```bash
+python3 demo.py monitoring
+```
 
-🏭 Application Factory Pattern: Clean separation of Fastify initialization (buildApp()) from runtime server bootstrapping for isolated testing.
+Open `src/app.ts` and `prometheus.yml`. Twelve GETs through Nginx should add
+about six per instance. The script checks both counters in Prometheus.
+Scrapes are excluded. Each process starts its counter at zero on restart.
 
-🛡️ Boundary Schema Validation: Strict request payload validation powered by Ajv JSON Schemas, returning automatic 400 Bad Request responses on invalid input.
+## Limits and shutdown
 
-🔄 Connection Retry Backoff: Smart database connection pooling with exponential retry loops in src/db.ts to prevent startup race conditions.
+Only API failover is demonstrated. If PostgreSQL goes down, both APIs lose
+user and item reads and writes. /health identifies a running process and the
+existing /health/ready is a placeholder. Neither proves database connectivity.
+Startup requires PostgreSQL. Nginx and the host are also single points of failure.
+Real regional deployment, replication, database failover, durable off-host
+backups and automated recovery remain future work.
 
-🏥 Failover & Self-Healing: Nginx dynamic upstream probes (max_fails=2 fail_timeout=5s) automatically bypass degraded instances and re-integrate recovered nodes seamlessly.
-
-🧹 Graceful Connection Draining: Operating system signal trap handlers (SIGTERM / SIGINT) close HTTP sockets cleanly before process termination.
+Run `docker compose stop` to stop services while keeping containers and volumes.
