@@ -1,0 +1,14 @@
+global:
+  scrape_interval: 5s
+  scrape_timeout: 4s
+scrape_configs:
+  - job_name: api
+    static_configs:
+      - targets: ["api-a1:3000"]
+        labels: {region: region-a, node: api-a1}
+      - targets: ["api-a2:3000"]
+        labels: {region: region-a, node: api-a2}
+      - targets: ["api-b1:3000"]
+        labels: {region: region-b, node: api-b1}
+      - targets: ["api-b2:3000"]
+        labels: {region: region-b, node: api-b2}

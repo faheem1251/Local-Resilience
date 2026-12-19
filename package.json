@@ -1,5 +1,5 @@
 {
-  "name": "setu-backend",
+  "name": "local-resilience",
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
@@ -15,11 +15,12 @@
   "devDependencies": {
     "@types/node": "^26.4.1",
     "@types/pg": "^8.23.1",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
   },
   "dependencies": {
     "fastify": "^5.12.3",
     "pg": "^8.23.1",
-    "vitest": "^5.0.5"
+    "prom-client": "^15.1.3"
   }
 }
