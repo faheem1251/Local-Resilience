@@ -31,7 +31,7 @@ ENV HOST=0.0.0.0
 
 # Install production dependencies only
 COPY package*.json ./
-RUN npm ci --only=production
+RUN npm ci --omit=dev
 
 # Copy compiled JavaScript output from Stage 1
 COPY --from=builder /app/dist ./dist

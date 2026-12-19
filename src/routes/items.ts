@@ -2,6 +2,14 @@
 import type { FastifyPluginAsync } from "fastify";
 import { pool } from "../db.js";
 
+async function queryItems(sql: string, values?: string[]) {
+  try {
+    return await pool.query<Item>(sql, values);
+  } catch (cause) {
+    throw Object.assign(new Error("Database request failed", { cause }), { statusCode: 503 });
+  }
+}
+
 interface Item {
   id: string;
   name: string;
@@ -18,7 +26,7 @@ export const itemRoutes: FastifyPluginAsync = async (app) => {
           type: "object",
           required: ["name"],
           properties: {
-            name: { type: "string", minLength: 1 },
+            name: { type: "string", minLength: 1, maxLength: 255, pattern: "\\S" },
           },
         },
       },
@@ -26,7 +34,7 @@ export const itemRoutes: FastifyPluginAsync = async (app) => {
     async (request, reply) => {
       const { name } = request.body;
 
-      const result = await pool.query<Item>(
+      const result = await queryItems(
         `INSERT INTO items (name)
          VALUES ($1)
          RETURNING id::text, name, created_at AS "createdAt"`,
@@ -39,7 +47,7 @@ export const itemRoutes: FastifyPluginAsync = async (app) => {
 
   // GET /items - Retrieve all items from PostgreSQL
   app.get("/items", async (_request, reply) => {
-    const result = await pool.query<Item>(
+    const result = await queryItems(
       `SELECT id::text, name, created_at AS "createdAt"
        FROM items
        ORDER BY id ASC`

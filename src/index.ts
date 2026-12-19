@@ -22,7 +22,7 @@ const start = async () => {
     const node = process.env.NODE_ID || "instance-1";
 
     console.log(
-      `SETU Node instance [${region}/${node}] running on http://${HOST}:${PORT}`
+      `Local Resilience Node instance [${region}/${node}] running on http://${HOST}:${PORT}`
     );
   } catch (err) {
     console.error("Error starting server:", err);
