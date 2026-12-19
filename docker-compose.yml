@@ -1,109 +1,90 @@
-version: '3.8'
-
-networks:
-  setu-net:
-    driver: bridge
-
-volumes:
-  postgres_data:
+name: local-resilience
+x-db: &db
+  POSTGRES_USER: resilience
+  POSTGRES_PASSWORD: ${DB_PASSWORD:-local}
+  POSTGRES_DB: resilience
+x-env: &env
+  DB_HOST: postgres
+  DB_PASSWORD: ${DB_PASSWORD:-local}
+  DB_POOL_MAX: ${DB_POOL_MAX:-10}
+  DB_IDLE_MS: ${DB_IDLE_MS:-30000}
+  DB_CONNECT_MS: ${DB_CONNECT_MS:-2000}
+  DB_STATEMENT_MS: ${DB_STATEMENT_MS:-3000}
+  DB_QUERY_MS: ${DB_QUERY_MS:-4500}
+  DB_HEALTH_MS: ${DB_HEALTH_MS:-1500}
+x-api: &api
+  image: local-resilience:local
+  pull_policy: never
+  depends_on:
+    postgres: {condition: service_healthy}
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then(r=>process.exit(r.ok?0:1))"]
+    interval: 5s
+    timeout: 3s
+    retries: 3
 
 services:
-  # ---------------------------------------------------------------------------
-  # Database Service (PostgreSQL)
-  # ---------------------------------------------------------------------------
-  setu-postgres:
+  tests:
+    profiles: [test]
+    build: {context: ., target: builder}
+    environment: {<<: *env, DB_NAME: resilience_test}
+    volumes: [./tests:/app/tests:ro]
+    command: ["npm", "test"]
+  postgres:
     image: postgres:16-alpine
-    container_name: setu-postgres
-    networks:
-      - setu-net
-    environment:
-      POSTGRES_USER: setu_user
-      POSTGRES_PASSWORD: setu_pass
-      POSTGRES_DB: setu_db
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
+    environment: *db
+    volumes: [postgres_data:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U setu_user -d setu_db"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
-  # ---------------------------------------------------------------------------
-  # Region A Nodes
-  # ---------------------------------------------------------------------------
-  setu-regionA-node1:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "resilience", "-d", "resilience"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+  api-a1:
+    <<: *api
     build: .
-    image: setu-backend:v1
-    container_name: setu-regionA-node1
-    networks:
-      - setu-net
-    environment:
-      REGION_ID: region-a
-      NODE_ID: api-a1
-      DB_HOST: setu-postgres
-    depends_on:
-      setu-postgres:
-        condition: service_healthy
-
-  setu-regionA-node2:
-    build: .
-    image: setu-backend:v1
-    container_name: setu-regionA-node2
-    networks:
-      - setu-net
-    environment:
-      REGION_ID: region-a
-      NODE_ID: api-a2
-      DB_HOST: setu-postgres
-    depends_on:
-      setu-postgres:
-        condition: service_healthy
-
-  # ---------------------------------------------------------------------------
-  # Region B Nodes
-  # ---------------------------------------------------------------------------
-  setu-regionB-node1:
-    build: .
-    image: setu-backend:v1
-    container_name: setu-regionB-node1
-    networks:
-      - setu-net
-    environment:
-      REGION_ID: region-b
-      NODE_ID: api-b1
-      DB_HOST: setu-postgres
-    depends_on:
-      setu-postgres:
-        condition: service_healthy
-
-  setu-regionB-node2:
-    build: .
-    image: setu-backend:v1
-    container_name: setu-regionB-node2
-    networks:
-      - setu-net
-    environment:
-      REGION_ID: region-b
-      NODE_ID: api-b2
-      DB_HOST: setu-postgres
-    depends_on:
-      setu-postgres:
-        condition: service_healthy
-
-  # ---------------------------------------------------------------------------
-  # Nginx Load Balancer
-  # ---------------------------------------------------------------------------
-  setu-loadbalancer:
+    environment: {<<: *env, REGION_ID: region-a, NODE_ID: api-a1}
+  api-a2:
+    <<: *api
+    environment: {<<: *env, REGION_ID: region-a, NODE_ID: api-a2}
+  api-b1:
+    <<: *api
+    environment: {<<: *env, REGION_ID: region-b, NODE_ID: api-b1}
+  api-b2:
+    <<: *api
+    environment: {<<: *env, REGION_ID: region-b, NODE_ID: api-b2}
+  nginx:
     image: nginx:alpine
-    container_name: setu-loadbalancer
-    networks:
-      - setu-net
-    ports:
-      - "8080:80"
-    volumes:
-      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    ports: ["127.0.0.1:${API_PORT-8080}:80"]
+    volumes: [./nginx.conf:/etc/nginx/nginx.conf:ro]
+    depends_on: [api-a1, api-a2, api-b1, api-b2]
+  backup:
+    image: postgres:16-alpine
+    environment:
+      <<: *db
+      PGHOST: postgres
+      BACKUP_INTERVAL: ${BACKUP_INTERVAL:-3600}
+      KEEP_BACKUPS: ${KEEP_BACKUPS:-7}
     depends_on:
-      - setu-regionA-node1
-      - setu-regionA-node2
-      - setu-regionB-node1
-      - setu-regionB-node2
+      api-a1: {condition: service_healthy}
+    volumes:
+      - backups:/backups
+      - ./scripts/backup.sh:/backup.sh:ro
+    entrypoint: ["sh", "/backup.sh"]
+    command: ["schedule"]
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports: ["127.0.0.1:${PROM_PORT-9090}:9090"]
+    volumes: [./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro]
+  grafana:
+    image: grafana/grafana:12.1.1
+    ports: ["127.0.0.1:${GRAFANA_PORT-3000}:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-local}
+    volumes:
+      - ./monitoring/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/dashboard.json:/dashboards/dashboard.json:ro
+      - grafana_data:/var/lib/grafana
+volumes:
+  postgres_data:
+  backups:
+  grafana_data:
